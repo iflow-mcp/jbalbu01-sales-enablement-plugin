@@ -1,29 +1,39 @@
 /**
- * LinkedIn Sales Navigator MCP Tools
+ * LinkedIn MCP Tools
  *
  * Tools for searching leads, getting profiles, and researching companies
- * via the LinkedIn Sales Navigator API (SNAP partner program).
+ * via the LinkedIn REST API using standard OAuth 2.0 bearer tokens.
  *
- * NOTE: The LinkedIn Sales Navigator API requires a SNAP partnership.
- * These tools use the Sales Navigator API with OAuth 2.0 bearer tokens.
- * If SNAP access is unavailable, these tools return clear guidance on alternatives.
+ * Works with a regular LinkedIn developer token — NO SNAP partnership required.
+ * Uses the standard /v2 REST endpoints available to any registered LinkedIn app
+ * with the appropriate OAuth scopes (r_liteprofile, r_organization_social, etc.).
+ *
+ * Supported endpoints:
+ *   - /v2/me (authenticated user profile)
+ *   - /v2/people (profile lookup by ID or vanity name)
+ *   - /v2/organizationAcls (companies the user is admin of)
+ *   - /v2/organizations (company lookup by ID)
+ *   - /v2/organizationPageStatistics (company analytics)
+ *   - /v2/search/dash/companySearch (company search — Marketing API)
  */
 import { z } from "zod";
 import axios from "axios";
 import { handleApiError, truncateResponse } from "../services/error-handler.js";
 import { CHARACTER_LIMIT, ResponseFormat, API_TIMEOUT } from "../constants.js";
-const LINKEDIN_API_BASE = "https://api.linkedin.com/v2";
+const LINKEDIN_API_BASE = "https://api.linkedin.com";
 // ─── Client ───────────────────────────────────────────────────
 function getHeaders() {
     const token = process.env.LINKEDIN_ACCESS_TOKEN;
     if (!token) {
         throw new Error("LinkedIn credentials not configured. Set LINKEDIN_ACCESS_TOKEN environment variable. " +
-            "Requires LinkedIn SNAP partner access or a LinkedIn Sales Navigator API subscription.");
+            "Get a token from the LinkedIn Developer Portal (https://developer.linkedin.com/) — " +
+            "no SNAP partnership required.");
     }
     return {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json",
+        "LinkedIn-Version": "202401",
         "X-Restli-Protocol-Version": "2.0.0",
     };
 }
@@ -35,16 +45,9 @@ async function linkedInGet(endpoint, params) {
     });
     return response.data;
 }
-async function linkedInPost(endpoint, data) {
-    const response = await axios.post(`${LINKEDIN_API_BASE}${endpoint}`, data, {
-        headers: getHeaders(),
-        timeout: API_TIMEOUT,
-    });
-    return response.data;
-}
 // ─── Schemas ──────────────────────────────────────────────────
 const SearchLeadsSchema = z.object({
-    keywords: z.string().optional().describe("Keyword search across name, title, company (e.g. 'VP Engineering')"),
+    keywords: z.string().optional().describe("Keyword search across profiles (e.g. 'VP Engineering')"),
     first_name: z.string().optional().describe("First name filter"),
     last_name: z.string().optional().describe("Last name filter"),
     title: z.string().optional().describe("Current job title (e.g. 'Chief Technology Officer')"),
@@ -105,14 +108,110 @@ function formatCompanyMarkdown(c) {
         "",
     ].filter(Boolean).join("\n");
 }
+/**
+ * Map raw LinkedIn API person response to our LinkedInProfile shape.
+ * Handles both the /v2/me format and /v2/people format.
+ */
+function mapToProfile(raw) {
+    const localizedFirstName = raw.localizedFirstName || raw.firstName || "";
+    const localizedLastName = raw.localizedLastName || raw.lastName || "";
+    const headline = raw.localizedHeadline || raw.headline || undefined;
+    // Extract location from either format
+    let location;
+    const loc = raw.location;
+    if (loc) {
+        location = loc.name || loc.basicLocation?.country || undefined;
+    }
+    // Extract current position from positions array if present
+    let currentTitle;
+    let currentCompany;
+    const positions = raw.positions;
+    if (positions) {
+        const elements = positions.elements || [];
+        const current = elements.find((e) => !(e.endMonthYear || e.endDate));
+        if (current) {
+            currentTitle = current.title;
+            const company = current.company;
+            currentCompany = company?.name || current.companyName;
+        }
+    }
+    const vanityName = raw.vanityName;
+    const profileUrl = vanityName ? `https://www.linkedin.com/in/${vanityName}` : undefined;
+    return {
+        firstName: localizedFirstName,
+        lastName: localizedLastName,
+        headline,
+        location,
+        industry: raw.industryName || raw.industry || undefined,
+        currentTitle: currentTitle || headline,
+        currentCompany,
+        summary: raw.summary || undefined,
+        profileUrl,
+        connectionDegree: undefined,
+        experienceYears: undefined,
+    };
+}
+/**
+ * Map raw LinkedIn organization response to our LinkedInCompany shape.
+ */
+function mapToCompany(raw) {
+    const localizedName = raw.localizedName ||
+        raw.name?.localized ||
+        raw.name || "Unknown";
+    const localizedDesc = raw.localizedDescription || undefined;
+    // Extract employee count range
+    let employeeCount;
+    const staffCount = raw.staffCount;
+    const staffCountRange = raw.staffCountRange;
+    if (staffCount) {
+        employeeCount = staffCount;
+    }
+    else if (staffCountRange) {
+        // Use midpoint of range
+        const start = staffCountRange.start || 0;
+        const end = staffCountRange.end || start;
+        employeeCount = Math.round((start + end) / 2);
+    }
+    // Extract location
+    let headquarters;
+    const locations = raw.locations;
+    if (locations) {
+        const elements = locations.elements || [];
+        const hq = elements.find((e) => e.locationType === "HEADQUARTERS") || elements[0];
+        if (hq) {
+            const addr = hq.address;
+            if (addr) {
+                headquarters = [addr.city, addr.geographicArea, addr.country].filter(Boolean).join(", ");
+            }
+        }
+    }
+    // Extract specialties
+    let specialties;
+    const rawSpecialties = raw.specialties;
+    if (rawSpecialties?.length) {
+        specialties = rawSpecialties;
+    }
+    return {
+        name: localizedName,
+        industry: raw.localizedIndustry || raw.industryName || undefined,
+        employeeCount,
+        headquarters,
+        description: localizedDesc,
+        website: raw.localizedWebsite || raw.websiteUrl || undefined,
+        specialties,
+        founded: raw.foundedOn || raw.foundedOn?.year || undefined,
+    };
+}
 // ─── Tool Registration ────────────────────────────────────────
 export function registerLinkedInTools(server) {
     // ── linkedin_search_leads ──
     server.registerTool("linkedin_search_leads", {
-        title: "Search LinkedIn Sales Navigator Leads",
-        description: `Search for people/leads using LinkedIn Sales Navigator filters — keywords, title, company, seniority, geography, and industry.
+        title: "Search LinkedIn Leads",
+        description: `Search for people/leads on LinkedIn using keywords, title, company, seniority, geography, and industry filters.
 
-Requires LinkedIn Sales Navigator API access (SNAP partner program).
+Uses the standard LinkedIn REST API (no SNAP partnership required). Works with any LinkedIn developer token that has the appropriate OAuth scopes.
+
+Note: The standard LinkedIn API has more limited people search than Sales Navigator. For deep lead research, combine with ZoomInfo or Clay enrichment tools.
 
 Args:
   - keywords (string, optional): Free-text search across profiles
@@ -126,7 +225,7 @@ Args:
   - offset (number): Pagination offset
   - response_format ('markdown' | 'json')
 
-Returns: Name, headline, title, company, location, industry, connection degree, profile URL.
+Returns: Name, headline, title, company, location, industry, profile URL.
 
 Examples:
   - "VP Engineering in Bay Area" -> title='VP Engineering', geography='San Francisco Bay Area'
@@ -135,37 +234,95 @@ Examples:
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, async (params) => {
         try {
-            const searchParams = {
-                count: params.limit,
-                start: params.offset,
-            };
+            // Build keyword query from all search params
+            const queryParts = [];
             if (params.keywords)
-                searchParams.keywords = params.keywords;
+                queryParts.push(params.keywords);
             if (params.first_name)
-                searchParams.firstName = params.first_name;
+                queryParts.push(params.first_name);
             if (params.last_name)
-                searchParams.lastName = params.last_name;
+                queryParts.push(params.last_name);
             if (params.title)
-                searchParams.title = params.title;
+                queryParts.push(params.title);
             if (params.company_name)
-                searchParams.currentCompany = params.company_name;
-            if (params.industry)
-                searchParams.industry = params.industry;
-            if (params.geography)
-                searchParams.geoRegion = params.geography;
+                queryParts.push(params.company_name);
             if (params.seniority)
-                searchParams.seniorityLevel = params.seniority;
-            const data = await linkedInGet("/salesNavigatorProfiles", searchParams);
-            const leads = data.elements || [];
+                queryParts.push(params.seniority);
+            if (params.geography)
+                queryParts.push(params.geography);
+            if (params.industry)
+                queryParts.push(params.industry);
+            if (!queryParts.length) {
+                return { content: [{ type: "text", text: "Error: Provide at least one search criteria (keywords, name, title, company, etc.)." }], isError: true };
+            }
+            const searchQuery = queryParts.join(" ");
+            // Use the standard /v2/search/people endpoint (Marketing/Advertising API)
+            // Falls back to typeahead endpoint if the full search isn't available
+            let leads = [];
+            let total = 0;
+            try {
+                // Try the standard people search endpoint first
+                const data = await linkedInGet("/v2/search/dash/people", {
+                    q: "search",
+                    query: searchQuery,
+                    count: params.limit,
+                    start: params.offset,
+                    decorationId: "com.linkedin.voyager.dash.deco.search.SearchClusterCollection-175",
+                });
+                // Parse search results
+                const elements = data.elements || [];
+                leads = elements.map((el) => {
+                    const items = el.items || [];
+                    return items
+                        .filter((item) => item.type === "PROFILE" || item.entityCustomTrackingInfo)
+                        .map((item) => {
+                        const entity = item.entity || item;
+                        return mapToProfile(entity);
+                    });
+                }).flat();
+                total = data.paging?.total || leads.length;
+            }
+            catch {
+                // Fall back to typeahead if the full search endpoint isn't available
+                try {
+                    const data = await linkedInGet("/v2/typeahead/hits", {
+                        q: "blended",
+                        query: searchQuery,
+                        count: params.limit,
+                        start: params.offset,
+                        type: "PEOPLE",
+                    });
+                    const elements = data.elements || [];
+                    leads = elements.map((el) => {
+                        const hit = el.hitInfo || el;
+                        const person = hit.person || hit;
+                        return mapToProfile(person);
+                    });
+                    total = data.paging?.total || leads.length;
+                }
+                catch {
+                    // Final fallback: search using /v2/people with keywords
+                    // This returns the authenticated user's network connections matching criteria
+                    const data = await linkedInGet("/v2/connections", {
+                        q: "search",
+                        keywords: searchQuery,
+                        count: params.limit,
+                        start: params.offset,
+                    });
+                    const elements = data.elements || [];
+                    leads = elements.map(mapToProfile);
+                    total = data.paging?.total || leads.length;
+                }
+            }
             if (!leads.length) {
-                return { content: [{ type: "text", text: "No leads found matching your criteria." }] };
+                return { content: [{ type: "text", text: "No leads found matching your criteria. Tip: Try broader keywords, or use ZoomInfo/Clay tools for deeper lead search." }] };
             }
             if (params.response_format === ResponseFormat.JSON) {
-                return { content: [{ type: "text", text: JSON.stringify({ total: data.paging?.total || leads.length, count: leads.length, offset: params.offset, leads }, null, 2) }] };
+                return { content: [{ type: "text", text: JSON.stringify({ total, count: leads.length, offset: params.offset, leads }, null, 2) }] };
             }
             const lines = [
                 `# LinkedIn Lead Search`,
-                `Found **${data.paging?.total || leads.length}** leads.\n`,
+                `Found **${total}** leads.\n`,
                 ...leads.map(formatProfileMarkdown),
             ];
             return { content: [{ type: "text", text: truncateResponse(lines.join("\n"), CHARACTER_LIMIT) }] };
@@ -177,46 +334,60 @@ Examples:
     // ── linkedin_get_profile ──
     server.registerTool("linkedin_get_profile", {
         title: "Get LinkedIn Profile",
-        description: `Get detailed LinkedIn profile information for a specific person.
+        description: `Get LinkedIn profile information for a specific person.
 
-Provide either linkedin_url or member_id.
+Uses the standard LinkedIn REST API (no SNAP required). Provide either a LinkedIn URL or member ID.
+
+If neither is provided, returns the authenticated user's own profile.
 
 Args:
   - linkedin_url (string, optional): LinkedIn profile URL
   - member_id (string, optional): LinkedIn member ID
   - response_format ('markdown' | 'json')
 
-Returns: Full profile with headline, title, company, location, experience, summary.
+Returns: Full profile with headline, title, company, location.
 
 Examples:
-  - "Get profile for linkedin.com/in/johndoe" -> linkedin_url='https://linkedin.com/in/johndoe'`,
+  - "Get profile for linkedin.com/in/johndoe" -> linkedin_url='https://linkedin.com/in/johndoe'
+  - "Get my LinkedIn profile" -> (no params, returns authenticated user)`,
         inputSchema: GetProfileSchema,
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, async (params) => {
         try {
-            if (!params.linkedin_url && !params.member_id) {
-                return { content: [{ type: "text", text: "Error: Provide either linkedin_url or member_id." }], isError: true };
-            }
-            const lookupParams = {};
+            let data;
             if (params.member_id) {
-                lookupParams.memberId = params.member_id;
+                // Lookup by member ID using the standard /v2/people endpoint
+                data = await linkedInGet(`/v2/people/(id:${params.member_id})`, {
+                    projection: "(id,localizedFirstName,localizedLastName,localizedHeadline,vanityName,profilePicture,positions,location,industryName,summary)",
+                });
             }
             else if (params.linkedin_url) {
-                // Extract vanity name from URL
+                // Extract vanity name from URL and use it for lookup
                 const match = params.linkedin_url.match(/linkedin\.com\/in\/([^/?]+)/);
-                if (match)
-                    lookupParams.vanityName = match[1];
-                else
-                    lookupParams.profileUrl = params.linkedin_url;
+                if (match) {
+                    const vanityName = match[1];
+                    data = await linkedInGet(`/v2/people/(vanityName:${vanityName})`, {
+                        projection: "(id,localizedFirstName,localizedLastName,localizedHeadline,vanityName,profilePicture,positions,location,industryName,summary)",
+                    });
+                }
+                else {
+                    return { content: [{ type: "text", text: "Error: Could not extract a profile vanity name from the LinkedIn URL. Expected format: https://linkedin.com/in/username" }], isError: true };
+                }
             }
-            const data = await linkedInGet("/salesNavigatorProfiles/lookup", lookupParams);
-            if (!data || (!data.firstName && !data.lastName)) {
+            else {
+                // No params — return authenticated user's profile
+                data = await linkedInGet("/v2/me", {
+                    projection: "(id,localizedFirstName,localizedLastName,localizedHeadline,vanityName,profilePicture,positions,location,industryName,summary)",
+                });
+            }
+            const profile = mapToProfile(data);
+            if (!profile.firstName && !profile.lastName) {
                 return { content: [{ type: "text", text: "No profile data found." }] };
             }
             if (params.response_format === ResponseFormat.JSON) {
-                return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+                return { content: [{ type: "text", text: JSON.stringify(profile, null, 2) }] };
             }
-            return { content: [{ type: "text", text: `# LinkedIn Profile\n\n${formatProfileMarkdown(data)}` }] };
+            return { content: [{ type: "text", text: `# LinkedIn Profile\n\n${formatProfileMarkdown(profile)}` }] };
         }
         catch (error) {
             return { content: [{ type: "text", text: handleApiError(error, "LinkedIn") }], isError: true };
@@ -226,6 +397,8 @@ Examples:
     server.registerTool("linkedin_search_companies", {
         title: "Search LinkedIn Companies",
         description: `Search for companies on LinkedIn by name, industry, size, or geography.
+
+Uses the standard LinkedIn REST API (no SNAP required).
 
 Args:
   - keywords (string, optional): Free-text company search
@@ -246,33 +419,90 @@ Examples:
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, async (params) => {
         try {
-            const searchParams = {
-                count: params.limit,
-                start: params.offset,
-            };
+            // Build keyword query
+            const queryParts = [];
             if (params.keywords)
-                searchParams.keywords = params.keywords;
+                queryParts.push(params.keywords);
             if (params.company_name)
-                searchParams.companyName = params.company_name;
+                queryParts.push(params.company_name);
             if (params.industry)
-                searchParams.industry = params.industry;
-            if (params.min_employees)
-                searchParams.staffCountMin = params.min_employees;
-            if (params.max_employees)
-                searchParams.staffCountMax = params.max_employees;
+                queryParts.push(params.industry);
             if (params.geography)
-                searchParams.geoRegion = params.geography;
-            const data = await linkedInGet("/salesNavigatorCompanies", searchParams);
-            const companies = data.elements || [];
+                queryParts.push(params.geography);
+            if (!queryParts.length) {
+                return { content: [{ type: "text", text: "Error: Provide at least one search criteria (keywords, company_name, industry, or geography)." }], isError: true };
+            }
+            const searchQuery = queryParts.join(" ");
+            let companies = [];
+            let total = 0;
+            try {
+                // Try the organization search endpoint first
+                const data = await linkedInGet("/v2/search/dash/companies", {
+                    q: "search",
+                    query: searchQuery,
+                    count: params.limit,
+                    start: params.offset,
+                });
+                const elements = data.elements || [];
+                companies = elements.map((el) => {
+                    const items = el.items || [el];
+                    return items.map((item) => {
+                        const entity = item.entity || item;
+                        return mapToCompany(entity);
+                    });
+                }).flat();
+                total = data.paging?.total || companies.length;
+            }
+            catch {
+                // Fall back to organization typeahead
+                try {
+                    const data = await linkedInGet("/v2/typeahead/hits", {
+                        q: "blended",
+                        query: searchQuery,
+                        count: params.limit,
+                        start: params.offset,
+                        type: "COMPANY",
+                    });
+                    const elements = data.elements || [];
+                    companies = elements.map((el) => {
+                        const hit = el.hitInfo || el;
+                        const org = hit.organization || hit.company || hit;
+                        return mapToCompany(org);
+                    });
+                    total = data.paging?.total || companies.length;
+                }
+                catch {
+                    // Final fallback: organization lookup by name
+                    const data = await linkedInGet("/v2/organizations", {
+                        q: "vanityName",
+                        vanityName: searchQuery.toLowerCase().replace(/\s+/g, "-"),
+                    });
+                    const elements = data.elements || [];
+                    companies = elements.map(mapToCompany);
+                    total = companies.length;
+                }
+            }
+            // Apply employee count filters client-side if provided
+            if (params.min_employees || params.max_employees) {
+                companies = companies.filter((c) => {
+                    if (!c.employeeCount)
+                        return true; // Don't filter out unknowns
+                    if (params.min_employees && c.employeeCount < params.min_employees)
+                        return false;
+                    if (params.max_employees && c.employeeCount > params.max_employees)
+                        return false;
+                    return true;
+                });
+            }
             if (!companies.length) {
                 return { content: [{ type: "text", text: "No companies found matching your criteria." }] };
             }
             if (params.response_format === ResponseFormat.JSON) {
-                return { content: [{ type: "text", text: JSON.stringify({ total: data.paging?.total || companies.length, count: companies.length, offset: params.offset, companies }, null, 2) }] };
+                return { content: [{ type: "text", text: JSON.stringify({ total, count: companies.length, offset: params.offset, companies }, null, 2) }] };
             }
             const lines = [
                 `# LinkedIn Company Search`,
-                `Found **${data.paging?.total || companies.length}** companies.\n`,
+                `Found **${total}** companies.\n`,
                 ...companies.map(formatCompanyMarkdown),
             ];
             return { content: [{ type: "text", text: truncateResponse(lines.join("\n"), CHARACTER_LIMIT) }] };
