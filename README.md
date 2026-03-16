@@ -1,237 +1,147 @@
-# Sales Enablement Plugin for Claude
+# Sales Intelligence MCP Server
 
-A compounding GTM enablement engine — 18 skills, 7 commands, 16 MCP tools, self-healing content, and persistent memory that learns from every deal.
+Gives Claude access to your sales tools — Gong, ZoomInfo, Clay, and LinkedIn — so you can research prospects, pull call transcripts, and enrich leads right from Claude.
 
-This is not a collection of static templates. It's enablement infrastructure that gets smarter the more your team uses it.
+## Quick Install (1 command)
 
-## Quick Start
+Open Terminal and run:
 
 ```bash
-# Install the plugin
-claude plugins add sales-enablement-plugin
-
-# Build the bundled MCP server (optional, for Gong/ZoomInfo/Clay/LinkedIn tools)
-cd mcp-server && npm install && npm run build
+bash /path/to/mcp-server/install.sh
 ```
 
-Then restart Claude Desktop. That's it.
+**That's it.** The script will:
+- Install the server to `~/sales-intelligence-mcp`
+- Find your Claude Desktop config automatically
+- Ask for your API keys (skip any you don't have)
+- Add everything to Claude's config for you
 
-## In Action
+Then just **restart Claude Desktop** and you're ready.
 
-![Sales Enablement Plugin](docs/sales-enablement-plugin.png)
+---
 
-![Commands](docs/sales-enablement-commands.png)
+## Manual Setup (if you prefer)
 
-![Skills](docs/sales-enablement-skills.png)
+### Step 1: Install & Build
 
-## How It Works
-
-```
-┌─────────────────────────────────────────────────────┐
-│                  Claude Desktop                      │
-│                                                      │
-│   User: "/deal-review Acme Corp"                     │
-│                                                      │
-│   ┌───────────────┐    ┌──────────────────────┐     │
-│   │  18 Skills     │◄──►│  Persistent Memory   │     │
-│   │  (analysis,    │    │  (deal patterns,     │     │
-│   │   coaching,    │    │   competitive intel, │     │
-│   │   playbooks)   │    │   ICP data)          │     │
-│   └───────┬───────┘    └──────────────────────┘     │
-│           │                                          │
-│   ┌───────▼───────────────────────────────────┐     │
-│   │           16 MCP Tools                     │     │
-│   │  Gong · ZoomInfo · Clay · LinkedIn         │     │
-│   │  HubSpot · Slack · Notion · Fireflies      │     │
-│   └───────────────────────────────────────────┘     │
-│                                                      │
-│   Output: Deal score, risk flags, next steps,        │
-│   competitive positioning — all personalized         │
-│   to the rep's experience level                      │
-└─────────────────────────────────────────────────────┘
+```bash
+cd /path/to/mcp-server
+npm install
+npm run build
 ```
 
-Every interaction reads from and writes to memory. The system learns your competitive landscape, deal patterns, ICP, and team strengths over time.
+### Step 2: Find Your Claude Config File
 
-## Example: Competitive Battle Cards
+The config file is at:
 
-![Battle Cards Example 1](docs/sales-enablement-example-1.png)
+| OS | Location |
+|----|----------|
+| **Mac** | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| **Linux** | `~/.config/Claude/claude_desktop_config.json` |
+| **Windows** | `%APPDATA%\Claude\claude_desktop_config.json` |
 
-![Battle Cards Example 2](docs/sales-enablement-example-2.png)
-
-Running `/competitive-pulse` or invoking the Battle Cards skill produces a full competitive matrix. Here's a real example output comparing against 5 competitors:
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                    COMPETITIVE BATTLE CARDS                         │
-│                 Mantyl.ai vs Top 5 Competitors                     │
-├──────────────┬──────────┬──────────┬──────────┬─────────┬─────────┤
-│ Capability   │ Mantyl   │ Comp A   │ Comp B   │ Comp C  │ Comp D  │
-├──────────────┼──────────┼──────────┼──────────┼─────────┼─────────┤
-│ AI Agents    │ ★★★★★   │ ★★★☆☆   │ ★★★★☆   │ ★★☆☆☆  │ ★★★☆☆  │
-│ Integrations │ ★★★★★   │ ★★★★☆   │ ★★★☆☆   │ ★★★★☆  │ ★★☆☆☆  │
-│ Automation   │ ★★★★★   │ ★★★☆☆   │ ★★★★☆   │ ★★★☆☆  │ ★★★☆☆  │
-│ Analytics    │ ★★★★☆   │ ★★★★☆   │ ★★★☆☆   │ ★★★★★  │ ★★☆☆☆  │
-│ Ease of Use  │ ★★★★☆   │ ★★★☆☆   │ ★★★★★   │ ★★☆☆☆  │ ★★★★☆  │
-│ Pricing      │ ★★★★★   │ ★★☆☆☆   │ ★★★☆☆   │ ★★★☆☆  │ ★★★★☆  │
-└──────────────┴──────────┴──────────┴──────────┴─────────┴─────────┘
-
-Each competitor card includes:
-- Company overview and market position
-- Key strengths and weaknesses
-- Head-to-head feature comparison
-- Win themes and talk tracks
-- Common objections with responses
-- Recommended attack angles
+**Mac shortcut** — open it in TextEdit:
+```bash
+open -a TextEdit ~/Library/Application\ Support/Claude/claude_desktop_config.json
 ```
 
-## Example: Deal Review
-![Deal Review Demo](docs/deal-review-demo.png)
+### Step 3: Add to Config
 
-Running `/deal-review Acme Corp` produces a structured assessment:
-
-```
-Deal Health Score: 72/100
-
-Strengths:
-- Champion identified (VP Sales, strong internal advocate)
-- Technical validation complete, positive eval feedback
-- Timeline aligns with Q2 budget cycle
-
-Risks:
-- No access to economic buyer (CFO)
-- Competitor (Rival Inc) in final evaluation
-- Legal review not yet started — 3 week typical cycle
-
-Recommended Next Steps:
-1. Request champion intro to CFO before next meeting
-2. Prepare Rival Inc battlecard (see /competitive-pulse)
-3. Send ROI model tailored to their 340-rep team size
-
-Confidence: Commit (if CFO access secured by Feb 28)
-```
-
-## What's Inside
-
-### 18 Skills
-
-**Core Enablement (10)**
-| Skill | What It Does |
-|---|---|
-| Battle Cards | Side-by-side competitive comparisons with talk tracks |
-| Objection Handling | Framework-based responses (price, timing, competition) |
-| Discovery Guide | SPIN/Sandler/Challenger question sets and call guides |
-| Deal Qualification | MEDDIC/BANT/SPICED scoring with gap analysis |
-| Proposal Builder | Custom proposals, business cases, and exec summaries |
-| ROI Calculator | TCO comparisons and value models for prospects |
-| Win-Loss Analysis | Pattern recognition across won and lost deals |
-| Sales Coaching | Call reviews, skill plans, and role-play practice |
-| Playbook Builder | Repeatable sales processes by product or segment |
-| Buyer Persona | ICP and persona development with messaging guidance |
-
-**Intelligence Layer (2)**
-| Skill | What It Does |
-|---|---|
-| GTM Memory | Persistent knowledge base that compounds across sessions |
-| Rep Profile | Adapts all output to each rep's skill level and style |
-
-**Self-Healing (1)**
-| Skill | What It Does |
-|---|---|
-| Content Health | Flags stale assets when market conditions shift |
-
-**Cross-GTM (5)**
-| Skill | What It Does |
-|---|---|
-| Campaign to Field | Translates marketing launches into rep-ready materials |
-| Handoff Builder | Structured handoffs (SDR-to-AE, AE-to-CS, etc.) |
-| Expansion Playbook | Upsell/cross-sell/renewal plays for existing customers |
-| Pipeline Intelligence | Deal velocity, conversion, and coaching signals |
-| Partner Enablement | Channel partner playbooks and co-sell guides |
-
-### 7 Commands
-
-| Command | What It Does |
-|---|---|
-| `/deal-review` | Structured deal assessment with scoring and next steps |
-| `/enablement-dashboard` | Org-wide readiness evaluation |
-| `/onboarding-plan` | New hire ramp curriculum with milestones |
-| `/competitive-pulse` | Latest competitive landscape briefing |
-| `/pipeline-digest` | Weekly pipeline health and risk analysis |
-| `/content-audit` | Asset freshness scan with gap identification |
-| `/rep-dashboard` | Personalized performance and development view |
-
-### 4 Scheduled Automations
-
-- **Weekly Competitive Pulse** — Scans for competitor moves
-- **Weekly Pipeline Digest** — Pipeline health summary
-- **Monthly Content Audit** — Flags stale enablement assets
-- **Daily Deal Signals** — Surfaces deals needing attention
-
-### 16 MCP Tools (Bundled Server)
-
-The plugin ships with a TypeScript MCP server providing direct access to four platforms:
-
-| Platform | Tools |
-|---|---|
-| **Gong** | search_calls, get_transcript, get_call_details, search_calls_by_participant, get_call_stats |
-| **ZoomInfo** | search_company, search_contact, get_org_chart, get_tech_stack |
-| **Clay** | enrich_person, enrich_company, trigger_enrichment |
-| **LinkedIn** | search_leads, get_profile, search_companies |
-| **Utility** | sales_intel_status |
-
-## Integrations
-
-![Connectors](docs/sales-enablement-connectors.png)
-
-Works standalone out of the box. Optionally connect any of these for richer context:
-
-| Platform | What It Adds |
-|---|---|
-| HubSpot | Deal data, contact history, pipeline metrics |
-| Slack | Team signals, deal room context |
-| Notion | Playbooks, competitive docs, knowledge base |
-| Microsoft 365 | Email threads, calendar context |
-| Fireflies | Meeting transcripts and action items |
-| Clay | Contact and company enrichment |
-| ZoomInfo | Firmographic and technographic data |
-| Atlassian | Project tracking, engineering context |
-| Close | Pipeline and activity data |
-
-See [CONNECTORS.md](CONNECTORS.md) for setup instructions.
-
-## Configuration
-
-Copy the settings template and customize:
+Add `"sales-intelligence"` inside the `"mcpServers"` section. If you already have other servers (like Docker), just add it alongside them with a comma:
 
 ```json
 {
-  "company_name": "Your Company",
-  "product_name": "Your Product",
-  "default_qualification_framework": "MEDDIC",
-  "default_discovery_framework": "SPIN"
+  "mcpServers": {
+    "YOUR_EXISTING_SERVER": { "..." : "..." },
+    "sales-intelligence": {
+      "command": "node",
+      "args": ["/Users/YOURNAME/sales-intelligence-mcp/dist/index.js"],
+      "env": {
+        "GONG_ACCESS_KEY": "",
+        "GONG_ACCESS_KEY_SECRET": "",
+        "ZOOMINFO_CLIENT_ID": "",
+        "ZOOMINFO_PRIVATE_KEY": "",
+        "CLAY_API_KEY": "",
+        "LINKEDIN_ACCESS_TOKEN": ""
+      }
+    }
+  }
 }
 ```
 
-## Project Structure
+**Important:** Replace `/Users/YOURNAME/` with your actual home folder path.
 
-```
-sales-enablement-plugin/
-├── skills/              # 18 skill modules
-├── commands/            # 7 slash commands
-├── shortcuts/           # 4 scheduled automations
-├── mcp-server/          # TypeScript MCP server (16 tools)
-│   ├── src/
-│   ├── package.json
-│   └── tsconfig.json
-├── docs/                # Additional documentation
-├── .claude-plugin/      # Plugin configuration
-├── CONNECTORS.md        # Integration setup guide
-├── CONTRIBUTING.md
-├── CHANGELOG.md
-└── LICENSE              # MIT
-```
+### Step 4: Add Your API Keys
+
+Fill in the keys for whichever services you use. Leave the rest blank — they'll just show as "Not Configured" and you can add them later.
+
+### Step 5: Restart Claude Desktop
+
+Quit Claude completely and reopen it. Check Settings → Connectors — you should see "sales-intelligence" listed.
+
+---
+
+## Getting API Keys
+
+| Service | Where to Get It |
+|---------|----------------|
+| **Gong** | Gong → Settings → Integrations → API → Create Access Key |
+| **ZoomInfo** | ZoomInfo Developer Portal → Create App → Client ID + Private Key |
+| **Clay** | Clay → Settings → API → Generate Key |
+| **LinkedIn** | LinkedIn Developer Portal → Create App → OAuth 2.0 token (standard developer account works, no SNAP needed) |
+
+---
+
+## What You Can Do
+
+Once connected, just ask Claude things like:
+
+- *"Search for VPs of Engineering at SaaS companies in San Francisco"*
+- *"Pull the transcript from my last call with Acme Corp"*
+- *"Enrich this lead: jane@example.com"*
+- *"What's the tech stack at Stripe?"*
+- *"Check my sales intelligence status"* (to see which services are connected)
+
+### All 16 Tools
+
+| Service | Tool | What It Does |
+|---------|------|-------------|
+| Gong | `gong_search_calls` | Search calls by date range |
+| Gong | `gong_get_transcript` | Get full call transcript |
+| Gong | `gong_get_call_details` | Topics, trackers, action items |
+| Gong | `gong_search_calls_by_participant` | Find calls by person |
+| Gong | `gong_get_call_stats` | Call analytics & stats |
+| ZoomInfo | `zoominfo_search_company` | Company firmographics |
+| ZoomInfo | `zoominfo_search_contact` | Contact lookup |
+| ZoomInfo | `zoominfo_get_org_chart` | Org chart for a company |
+| ZoomInfo | `zoominfo_get_tech_stack` | Tech stack lookup |
+| Clay | `clay_enrich_person` | Person enrichment |
+| Clay | `clay_enrich_company` | Company enrichment |
+| Clay | `clay_trigger_enrichment` | Webhook enrichment |
+| LinkedIn | `linkedin_search_leads` | Search people on LinkedIn |
+| LinkedIn | `linkedin_get_profile` | Get a LinkedIn profile |
+| LinkedIn | `linkedin_search_companies` | Search companies on LinkedIn |
+| Utility | `sales_intel_status` | Check which services are connected |
+
+---
+
+## Troubleshooting
+
+**"Module not found" error?**
+→ Run `cd ~/sales-intelligence-mcp && npm install` then restart Claude.
+
+**Server doesn't show in Claude?**
+→ Make sure the path in your config points to the actual `dist/index.js` file. Test it: `node ~/sales-intelligence-mcp/dist/index.js`
+
+**LinkedIn returns 401?**
+→ Your token may have expired. Generate a new one from the LinkedIn Developer Portal. Standard tokens (no SNAP) work fine.
+
+**Services show ✗ in status?**
+→ The API key for that service is missing or empty. Add it to your Claude config and restart.
+
+**Config file not found?**
+→ On Mac, open Terminal and run: `ls ~/Library/Application\ Support/Claude/`
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT
